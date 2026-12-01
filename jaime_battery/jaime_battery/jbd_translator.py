@@ -21,20 +21,11 @@ class BMS:
         self.total_capacity = (int(byte_list[10])*256 + int(byte_list[11]))/100
         self.residual_capacity = (int(byte_list[8])*256 + int(byte_list[9]))/100
         self.percentage = int(byte_list[23])
+        return True
     def write(self):
-        print(str(self.voltage) + "V")
-        print(str(self.current) + "A")  
-        print(str(self.temp) + "C")
-        print(str(self.total_capacity) + "Ah")
-        print(str(self.residual_capacity) + "Ah")
-        print(str(self.percentage) + "%")
-
-
-while True:
-    print(str(16.6) + "V")
-    print(str(1.2) + "A")  
-    print(str(21.3) + "C")
-    print(str(8.8) + "Ah")
-    print(str(9.7) + "Ah")
-    print(str(0.9) + "%")
-    time.sleep(0.15)
+        print(str(self.voltage) + "V", flush=True)
+        print(str(self.current) + "A", flush=True)
+        print(str(self.temp) + "C", flush=True)
+        print(str(self.total_capacity) + "Ah", flush=True)
+        print(str(self.residual_capacity) + "Ah", flush=True)
+        print(str(self.percentage) + "%", flush=True)

@@ -14,7 +14,7 @@ services:
         - /dev/event_joy:/dev/event_joy
         - /dev/dri:/dev/dri
         - /dev/head_ino:/dev/head_ino
-        #- /dev/battery_bms:/dev/battery_bms
+        - /dev/battery_bms:/dev/battery_bms
         - /dev/dynamixel:/dev/dynamixel
       volumes:
         - /home/jaime/uchile_robotics_jaime/jaime_bringup:/home/jaime_ws/src/jaime_bringup

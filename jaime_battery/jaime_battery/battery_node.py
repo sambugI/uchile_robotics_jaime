@@ -6,12 +6,17 @@ from jaime_battery.jbd_translator import BMS
 class JaimeBattery(Node):
     def __init__(self):
         super().__init__("jaime_battery_node")
-
         self.bms = BMS()
         self.pub = self.create_publisher(BatteryState, "battery_status", 10)
         self.timer = self.create_timer(1.0, self.publicador)
 
     def publicador(self):
+        if not self.bms.read():
+            self.get_logger().warning("Trama inválida o timeout leyendo el BMS")
+            return
+        
+        self.bms.write()
+
         msg = BatteryState()
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.header.frame_id = "battery_link"
@@ -21,7 +26,8 @@ class JaimeBattery(Node):
         msg.temperature = float(self.bms.temp)
         msg.capacity = float(self.bms.residual_capacity)
         msg.design_capacity = float(self.bms.total_capacity)
-        msg.percentage = float(self.bms.percentage)
+        msg.percentage = float(self.bms.percentage) / 100.0 
+        msg.present = True
 
         self.pub.publish(msg)
 
