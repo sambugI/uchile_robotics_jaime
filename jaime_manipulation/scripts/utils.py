@@ -167,49 +167,43 @@ class jaime_solution():
 
         J = np.array(self._pos_jacobian(*q), dtype=float)
 
-        # ---------------------------------------
-        # Solución inicial
-        # ---------------------------------------
+        # Índices de los motores físicos utilizados por la cinemática
+        joint_indices = [0, 2, 4]
 
+        # Solución inicial
         qdot = np.linalg.pinv(J) @ cmd
 
+        print("Posiciones cinemáticas:", q)
         print("Velocidad cinemática:", qdot)
-
-
-        motor_qdot = np.array([
-            qdot[0],
-            qdot[1],
-            qdot[2]
-        ])
-
-        print("Velocidad motor:", motor_qdot)
-
-        # ---------------------------------------
-        # Determinar joints bloqueados
-        # ---------------------------------------
 
         fixed_joints = []
 
-        for i in range(3):
+        for i, motor_idx in enumerate(joint_indices):
 
-            at_lower = q[i] <= lower_limits[i] + margin
-            at_upper = q[i] >= upper_limits[i] - margin
+            lower = lower_limits[motor_idx]
+            upper = upper_limits[motor_idx]
 
-            # Para evaluar el movimiento físico,
-            # usamos la velocidad que realmente irá al motor.
+            at_lower = q[i] <= lower + margin
+            at_upper = q[i] >= upper - margin
 
-            if at_lower and motor_qdot[i] < 0:
+            print(
+                f"Joint {i} (motor {motor_idx}): "
+                f"q={q[i]:.4f}, "
+                f"limits=[{lower:.4f}, {upper:.4f}], "
+                f"qdot={qdot[i]:.4f}, "
+                f"at_lower={at_lower}, "
+                f"at_upper={at_upper}"
+            )
+
+            if at_lower and qdot[i] < 0:
                 fixed_joints.append(i)
 
-            elif at_upper and motor_qdot[i] > 0:
+            elif at_upper and qdot[i] > 0:
                 fixed_joints.append(i)
 
         print("Fixed joints:", fixed_joints)
 
-        # ---------------------------------------
         # Joints libres
-        # ---------------------------------------
-
         free_joints = [
             i for i in range(3)
             if i not in fixed_joints
@@ -217,21 +211,21 @@ class jaime_solution():
 
         if len(free_joints) == 0:
             return np.zeros(3)
-        if len (free_joints) == 3:
+
+        if len(free_joints) == 3:
             return qdot
 
+        # Resolver usando solamente las articulaciones libres
         J_free = J[:, free_joints]
 
         qdot_free = np.linalg.pinv(J_free) @ cmd
 
-        # ---------------------------------------
         # Reconstruir velocidad cinemática
-        # ---------------------------------------
-
         qdot = np.zeros(3)
 
         for j, joint_idx in enumerate(free_joints):
             qdot[joint_idx] = qdot_free[j]
 
         print("Velocidad cinemática reconstruida:", qdot)
+
         return qdot

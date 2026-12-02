@@ -60,7 +60,7 @@ class FaceFollower(Node):
         self.kd_yaw = 0.03
 
         # Saturación velocidad angular
-        self.max_yaw_velocity = 0.5
+        self.max_yaw_velocity = 0.4
 
         # Límite integral (anti-windup)
         self.max_integral_x = 1.0

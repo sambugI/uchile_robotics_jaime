@@ -25,7 +25,7 @@ class EmergencyMode(py_trees.behaviour.Behaviour):
 
         self.subscription = self.node.create_subscription(
             Bool,
-            "/emergency_state",
+            "/emergency_button",
             self.emergency_callback,
             10
         )
