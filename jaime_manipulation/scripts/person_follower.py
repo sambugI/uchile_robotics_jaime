@@ -35,7 +35,7 @@ class PersonFollower(Node):
         # Parámetros controlador P - Cuello
         #################################################
 
-        self.kp = 1.5
+        self.kp = 0.5
 
         # Saturación de velocidad
         self.max_velocity = 0.5
@@ -130,7 +130,7 @@ class PersonFollower(Node):
         # Error vertical
         #################################################
 
-        error_y = self.error_y
+        error_y = self.error_y 
 
         #################################################
         # Zona de tolerancia
