@@ -54,7 +54,6 @@ RUN apt-get update && \
         "aiohttp>=3.9,<4" \
         "aiortc>=1.9,<2" \
         "Pillow>=10,<13" && \
-    python3 -m pip uninstall -y numpy --break-system-packages && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 RUN curl https://packages.osrfoundation.org/gazebo.gpg --output /usr/share/keyrings/pkgs-osrf-archive-keyring.gpg &&\
@@ -74,6 +73,7 @@ RUN git clone --recursive https://github.com/Hokuyo-aut/urg_node2.git &&\
     git clone -b ros2-jazzy https://github.com/Juancams/ecl_lite.git &&\
     git clone -b devel https://github.com/kobuki-base/kobuki_core.git &&\
     git clone -b jazzy-devel https://github.com/Juancams/kobuki_ros.git 
+    git clone https://github.com/mgonzs13/yolo_ros.git
 
 
 #cosas que son para simular nomas pero si no colapsa cuando se instala el docker
@@ -89,7 +89,14 @@ RUN rosdep innit || true &&\
     ros-jazzy-aws-robomaker-small-warehouse-world ros-jazzy-aws-robomaker-bookstore-world ros-jazzy-aws-robomaker-racetrack-world ros-jazzy-aws-robomaker-small-warehouse-world" -r --rosdistro=jazzy -y
 
 WORKDIR /home/jaime_ws
-RUN /bin/bash -c "source /opt/ros/jazzy/setup.bash && colcon build --packages-ignore aws_robomaker_small_house_world jaime_testing astra_camera aws-robomaker-bookstore-world aws-robomaker-racetrack-world aws-robomaker-small-warehouse-world --symlink-install"
+
+RUN rm -rf build/jaime_joy install/jaime_joy && \
+    /bin/bash -c "source /opt/ros/jazzy/setup.bash && \
+    colcon build \
+    --packages-ignore aws_robomaker_small_house_world jaime_testing astra_camera aws-robomaker-bookstore-world aws-robomaker-racetrack-world aws-robomaker-small-warehouse-world \
+    --symlink-install"
+    
+RUN python3 -m pip uninstall -y numpy --break-system-packages || true
 
 RUN echo "source /opt/ros/jazzy/setup.bash" >> /root/.bashrc && \
     echo "source /home/jaime_ws/install/setup.bash" >> /root/.bashrc && \
