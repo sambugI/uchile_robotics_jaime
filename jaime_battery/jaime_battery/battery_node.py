@@ -14,7 +14,7 @@ class JaimeBattery(Node):
         self.bms = BMS()
         self.datos_bms = {"present": False}
 
-        self.pub = self.create_publisher(BatteryState, "battery_status", 10)
+        self.pub = self.create_publisher(BatteryState, "/sensors/battery_state", 10)
         self.timer = self.create_timer(1.0, self.publicador)
 
         self.panel_timer = self.create_timer(2.0, self.enviar_al_panel)
@@ -25,7 +25,6 @@ class JaimeBattery(Node):
             self.get_logger().warning("Trama inválida o timeout leyendo el BMS")
             return
         
-        self.bms.write()
         
         voltaje = float(self.bms.voltage)
         corriente = float(self.bms.current)

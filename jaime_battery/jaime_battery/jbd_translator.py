@@ -16,7 +16,7 @@ class BMS:
         byte_list = self.port.read(34)
         time.sleep(0.15)
         self.voltage = (int(byte_list[4])*256 + int(byte_list[5]))/100 
-        self.current = (int(byte_list[6])*256 + int(byte_list[7]))/100
+        self.current = int.from_bytes(byte_list[6:8], "big", signed=True) / 100.0
         self.temp = (int(byte_list[29])*256 + int(byte_list[30]) -2731)/10
         self.total_capacity = (int(byte_list[10])*256 + int(byte_list[11]))/100
         self.residual_capacity = (int(byte_list[8])*256 + int(byte_list[9]))/100
