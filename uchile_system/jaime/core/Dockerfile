@@ -116,7 +116,11 @@ RUN sed -i 's/#PermitRootLogin .*/PermitRootLogin yes/' /etc/ssh/sshd_config && 
 EXPOSE 22
 # ENTRYPOINT ["bash", "-c", "service ssh restart && exec bash"]
 # Se cambi+o el original para compilar siempre jaime manipulation junto con jaime interfaces y jaime behaviour. Se deb cambiar al conciliar con la versión original
-ENTRYPOINT ["bash", "-c", "service ssh restart && source /opt/ros/jazzy/setup.bash && colcon build --packages-ignore aws_robomaker_small_house_world jaime_testing astra_camera openni2_camera aws-robomaker-bookstore-world aws-robomaker-racetrack-world aws-robomaker-small-warehouse-world --symlink-install && source /home/jaime_ws/install/setup.bash && exec bash"]
-
-RUN echo "source /opt/ros/jazzy/setup.bash" >> /root/.bashrc
-RUN echo "source /home/jaime_ws/install/setup.bash" >> /root/.bashrc
+ENTRYPOINT ["bash", "-c", "\
+service ssh restart && \
+source /opt/ros/jazzy/setup.bash && \
+rm -rf build/jaime_joy install/jaime_joy && \
+colcon build --symlink-install && \
+colcon build --packages-select jaime_joy --symlink-install --event-handlers console_direct+ && \
+source /home/jaime_ws/install/setup.bash && \
+exec bash"]
