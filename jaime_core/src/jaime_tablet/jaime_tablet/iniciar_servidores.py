@@ -6,55 +6,11 @@ import time
 from pathlib import Path
 
 
-def configurar_adb():
-    """Reinicia ADB, verifica la tablet y configura los puertos reverse."""
-
-    """# 1. Reiniciar el servidor ADB
-    print("\nReiniciando servidor ADB...", flush=True)
-
-    subprocess.run(["adb", "kill-server"], check=True)
-    time.sleep(4)
-
-    subprocess.run(["adb", "start-server"], check=True)
-    time.sleep(4)"""
-
-    print("Servidor ADB iniciado correctamente.\n", flush=True)
-
-    # 2. Verificar dispositivos Android
-    print("Verificando dispositivos Android...", flush=True)
-
-    subprocess.run(
-        ["adb", "devices", "-l"],
-        check=True
-    )
-
-    # 3. Configurar los puertos de la tablet hacia el computador
-    puertos = [8765, 8080]
-
-    for puerto in puertos:
-        print(
-            f"Configurando ADB reverse para el puerto {puerto}...",
-            flush=True
-        )
-
-        subprocess.run(
-            [
-                "adb", "-d", "reverse",
-                f"tcp:{puerto}", f"tcp:{puerto}"
-            ],
-            check=True
-        )
-
-    print("ADB configurado correctamente.\n", flush=True)
-
-
 def main():
     carpeta = Path(__file__).resolve().parent
     procesos = []
 
     try:
-        # 1. Reiniciar y configurar ADB
-        configurar_adb()
 
         # 2. Iniciar ambos servidores Python
         for nombre in (

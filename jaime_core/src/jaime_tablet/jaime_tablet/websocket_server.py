@@ -3,6 +3,7 @@ import base64
 import binascii
 import json
 import math
+import socket
 import time
 import uuid
 
@@ -10,6 +11,23 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 import jaime_panel
+from jaime_whisper_client import transcribir_para_ws
+
+
+# Eventos locales para el proceso ROS 2. Una falla del puente nunca detiene WebSocket.
+_ros_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+_ros_destino = ("127.0.0.1", 18767)
+
+
+def publicar_ros(tipo, datos):
+    try:
+        paquete = json.dumps({
+            "type": tipo, "data": datos, "timestamp": time.time(),
+        }, ensure_ascii=False).encode("utf-8")
+        if len(paquete) <= 8192:
+            _ros_socket.sendto(paquete, _ros_destino)
+    except (OSError, TypeError, ValueError):
+        pass
 
 
 INTERVALO_REPORTE_ACELEROMETRO = 2.0
@@ -22,9 +40,35 @@ ACCIONES_PERMITIDAS = {
     "camera_start",
     "camera_stop",
 }
+MODOS_PERMITIDOS = {"STANDBY", "DEMO", "TELEOP"}
+estado_modo = {"value": "STANDBY"}
 
 tableta_activa = None
 ordenes_pendientes = {}
+
+
+async def cambiar_modo(valor):
+    if not isinstance(valor, str) or valor.strip().upper() not in MODOS_PERMITIDOS:
+        raise ValueError("Modo no válido; usa STANDBY, DEMO o TELEOP")
+
+    nuevo_modo = valor.strip().upper()
+    if nuevo_modo == "TELEOP" and tableta_activa is None:
+        raise ValueError("La tablet debe estar conectada para activar TELEOP")
+
+    estado_modo["value"] = nuevo_modo
+    print("Modo Jaime:", nuevo_modo)
+    if tableta_activa is not None:
+        try:
+            await tableta_activa.send(json.dumps({
+                "type": "mode_status", "value": nuevo_modo,
+            }))
+        except ConnectionClosed:
+            if nuevo_modo == "TELEOP":
+                estado_modo["value"] = "STANDBY"
+            publicar_ros("mode", estado_modo["value"])
+            raise ValueError("La tablet se desconectó") from None
+    publicar_ros("mode", estado_modo["value"])
+    return estado_modo["value"]
 
 
 async def enviar_ack(websocket, tipo, sensor=None, value=None):
@@ -48,6 +92,8 @@ async def recibir_mensajes(websocket):
 
     tableta_activa = websocket
     jaime_panel.conectada(True)
+    publicar_ros("connection", True)
+    publicar_ros("mode", estado_modo["value"])
     print("Tablet conectada")
 
     ultimo_reporte_acelerometro = 0.0
@@ -66,6 +112,9 @@ async def recibir_mensajes(websocket):
     inicio_intervalo = time.monotonic()
 
     try:
+        await websocket.send(json.dumps({
+            "type": "mode_status", "value": estado_modo["value"],
+        }))
         async for mensaje in websocket:
             try:
                 data = json.loads(mensaje)
@@ -78,7 +127,31 @@ async def recibir_mensajes(websocket):
                 continue
 
             tipo = data.get("type")
+            if tipo == "voice_audio":
+                respuesta_voz = await transcribir_para_ws(data)
+                await websocket.send(json.dumps(respuesta_voz, ensure_ascii=False))
+                continue
+            if tipo == "mode":
+                try:
+                    modo = await cambiar_modo(data.get("value"))
+                    await enviar_ack(websocket, tipo, value=modo)
+                except ValueError as error:
+                    await websocket.send(json.dumps({
+                        "type": "mode_status",
+                        "value": estado_modo["value"],
+                        "ok": False,
+                        "error": str(error),
+                    }, ensure_ascii=False))
+                continue
+
+            if tipo == "mode_get":
+                await websocket.send(json.dumps({
+                    "type": "mode_status", "value": estado_modo["value"],
+                }))
+                continue
+
             if tipo == "interaction":
+                publicar_ros("interaction", data)
                 await enviar_ack(websocket, tipo)
 
                 if data.get("event") == "request":
@@ -94,6 +167,7 @@ async def recibir_mensajes(websocket):
                         }, ensure_ascii=False))
                 continue		
             if tipo == "command_result":
+                publicar_ros("command_result", data)
                 identificador = data.get("id")
 
                 respuesta_pendiente = (
@@ -177,6 +251,18 @@ async def recibir_mensajes(websocket):
                 sensor = data.get("sensor")
                 valores = data.get("data") or {}
                 jaime_panel.registrar(sensor, valores)
+                publicar_ros("telemetry", {"sensor": sensor, "data": valores})
+
+                if sensor == "battery":
+                    try:
+                        with open("/tmp/jaime_bateria_ros.json", "w", encoding="utf-8") as salida:
+                            json.dump({
+                                "level": valores.get("level"),
+                                "charging": valores.get("charging"),
+                                "timestamp": time.time()
+                            }, salida)
+                    except (OSError, TypeError) as error:
+                        print(f"No se pudo guardar batería para ROS 2: {error}")
 
                 if sensor == "battery":
                     nivel = valores.get("level")
@@ -360,6 +446,11 @@ async def recibir_mensajes(websocket):
         if tableta_activa is websocket:
             tableta_activa = None
             jaime_panel.conectada(False)
+            publicar_ros("connection", False)
+            if estado_modo["value"] == "TELEOP":
+                estado_modo["value"] = "STANDBY"
+                print("Tablet desconectada: modo STANDBY")
+                publicar_ros("mode", "STANDBY")
 
             for futuro in ordenes_pendientes.values():
                 if not futuro.done():
@@ -391,6 +482,14 @@ async def manejar_control(reader, writer):
 
         solicitud = json.loads(linea)
         accion = solicitud.get("action")
+
+        if accion == "mode_get":
+            respuesta = {"ok": True, "mode": estado_modo["value"]}
+            return
+
+        if accion == "mode_set":
+            respuesta = {"ok": True, "mode": await cambiar_modo(solicitud.get("value"))}
+            return
 
         if accion not in ACCIONES_PERMITIDAS:
             raise ValueError("Acción no admitida")
@@ -471,6 +570,8 @@ async def manejar_control(reader, writer):
 
 
 async def main():
+    publicar_ros("mode", estado_modo["value"])
+    publicar_ros("connection", False)
     async with serve(
         recibir_mensajes,
         "0.0.0.0",

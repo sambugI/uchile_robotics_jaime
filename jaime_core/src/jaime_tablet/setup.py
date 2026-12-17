@@ -34,13 +34,21 @@ setup(
     description='Tablet media sender',
     license='Apache-2.0',
     entry_points={
-        'console_scripts': [
-            'media_sender = jaime_tablet.media_sender:main',
-            'file_publisher = jaime_tablet.file_publisher:main',
-            'android_cam = jaime_tablet.android_cam:main',
-            'iniciar_servidores = jaime_tablet.iniciar_servidores:main',
-            'webRTC_cam = jaime_tablet.webRTC_cam:main',
-            'jaime_panel = jaime_tablet.jaime_panel:main',
-        ],
-    },
+    'console_scripts': [
+        'iniciar_servidores = jaime_tablet.iniciar_servidores:main',
+        'webRTC_cam = jaime_tablet.webRTC_cam:main',
+
+        # Panel: integrado en websocket_server.py
+
+        # Nodos ROS 2
+        'jaime_ros_bateria = jaime_tablet.jaime_ros_bateria:main',
+        'jaime_ros_video = jaime_tablet.jaime_ros_video:main',
+
+        # Whisper
+        'jaime_whisper_server = jaime_tablet.jaime_whisper_server:main',
+
+        # Herramienta de control manual
+        'jaime_control = jaime_tablet.jaime_control:main',
+    ],
+},
 )
