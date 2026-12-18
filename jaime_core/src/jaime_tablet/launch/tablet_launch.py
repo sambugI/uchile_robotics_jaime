@@ -13,46 +13,14 @@ from launch_ros.actions import Node
 from launch.substitutions import Command, LaunchConfiguration
 from launch.actions import TimerAction
 
-"""def generate_launch_description():
+from launch import LaunchDescription
+from launch.actions import TimerAction
+from launch_ros.actions import Node
 
-    #package jaime_tablet
-    tablet_pkg = FindPackageShare('jaime_tablet')
-
-    android_cam_node = Node(
-        package='jaime_tablet',
-        executable='android_cam',
-        output='screen'
-    )
-
-    media_sender_node = Node(
-        package='jaime_tablet',
-        executable='media_sender',
-        output='screen' 
-    )
-
-    file_publisher_node = Node(
-        package='jaime_tablet',
-        executable='file_publisher',
-        parameters=[{
-            'path': PathJoinSubstitution([
-                tablet_pkg,
-                'imagenes',
-                'pato.gif'
-            ])
-        }],
-        output='screen'
-    )
-
-
-    return LaunchDescription([
-        android_cam_node,
-        media_sender_node,
-        file_publisher_node,
-    ])"""
 
 def generate_launch_description():
 
-    # Iniciar ADB y los servidores WebSocket/WebRTC
+    # 1. Iniciar ADB y los servidores WebSocket/WebRTC
     iniciar_servidores_node = Node(
         package='jaime_tablet',
         executable='iniciar_servidores',
@@ -60,7 +28,7 @@ def generate_launch_description():
         output='screen'
     )
 
-    # Cámara WebRTC: publica las imágenes en image_raw
+    # 2. Cámara WebRTC
     webrtc_cam_node = Node(
         package='jaime_tablet',
         executable='webRTC_cam',
@@ -68,14 +36,46 @@ def generate_launch_description():
         output='screen'
     )
 
+    bateria_node = Node(
+        package='jaime_tablet',
+        executable='jaime_ros_bateria',
+        name='jaime_ros_bateria',
+        output='screen'
+    )
 
-    # Esperar antes de iniciar la cámara
+    bridge_node = Node(
+        package='jaime_tablet',
+        executable='jaime_ros_bridge',
+        name='jaime_ros_bridge',
+        output='screen'
+    )
+
+    control_node = Node(
+        package='jaime_tablet',
+        executable='jaime_control',
+        name='jaime_control',
+        output='screen'
+    )
+
+    # Esperar 3 segundos antes de iniciar la cámara
     iniciar_camara = TimerAction(
         period=3.0,
         actions=[webrtc_cam_node]
     )
 
+    # Esperar 5 segundos antes de iniciar los nodos ROS adicionales
+    iniciar_nodos_ros = TimerAction(
+        period=5.0,
+        actions=[
+            whisper_server_node,
+            bateria_node,
+            bridge_node,
+            control_node
+        ]
+    )
+
     return LaunchDescription([
         iniciar_servidores_node,
         iniciar_camara,
+        iniciar_nodos_ros
     ])

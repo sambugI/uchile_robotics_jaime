@@ -42,7 +42,7 @@ setup(
 
         # Nodos ROS 2
         'jaime_ros_bateria = jaime_tablet.jaime_ros_bateria:main',
-        'jaime_ros_video = jaime_tablet.jaime_ros_video:main',
+        'jaime_ros_bridge = jaime_tablet.jaime_ros_bridge:main',
 
         # Whisper
         'jaime_whisper_server = jaime_tablet.jaime_whisper_server:main',
@@ -51,4 +51,5 @@ setup(
         'jaime_control = jaime_tablet.jaime_control:main',
     ],
 },
+
 )

@@ -29,6 +29,41 @@ def publicar_ros(tipo, datos):
     except (OSError, TypeError, ValueError):
         pass
 
+def depurar_mensaje_recibido(data):
+    """Muestra el tipo de mensaje y detecta identificadores en cualquier nivel."""
+
+    tipo = data.get("type", "SIN_TIPO")
+
+    print("\n========== MENSAJE RECIBIDO ==========")
+    print(f"Tipo: {tipo}")
+
+    # Buscar ID en el nivel principal
+    identificador = data.get("id")
+
+    if identificador is not None:
+        print(f"ID encontrado: {identificador}")
+    else:
+        print("ID principal: NO ENCONTRADO")
+
+    # Buscar otros campos llamados id en objetos anidados
+    def buscar_ids(objeto, ruta="data"):
+        if isinstance(objeto, dict):
+            for clave, valor in objeto.items():
+                nueva_ruta = f"{ruta}.{clave}"
+
+                if clave.lower() == "id":
+                    print(f"ID encontrado en {nueva_ruta}: {valor}")
+
+                if isinstance(valor, (dict, list)):
+                    buscar_ids(valor, nueva_ruta)
+
+        elif isinstance(objeto, list):
+            for indice, valor in enumerate(objeto):
+                buscar_ids(valor, f"{ruta}[{indice}]")
+
+    buscar_ids(data)
+
+    print("======================================\n")
 
 INTERVALO_REPORTE_ACELEROMETRO = 2.0
 INTERVALO_REPORTE_GIROSCOPIO = 2.0
@@ -126,10 +161,54 @@ async def recibir_mensajes(websocket):
                 print("Mensaje JSON inválido")
                 continue
 
+            # Mostrar todos los mensajes recibidos y buscar identificadores
+            depurar_mensaje_recibido(data)
+            
             tipo = data.get("type")
+            if tipo == "conversation_turn":
+                texto = data.get("texto", "")
+
+                if texto:
+                    print(f"\n[CONVERSACIÓN] Usuario: {texto}\n")
+
+                    # Aquí puedes conectar el texto con tu LLM.
+                    # respuesta_llm = await consultar_llm(texto)
+
+                else:
+                    print("[CONVERSACIÓN] Mensaje sin texto")
+
+                await enviar_ack(websocket, tipo)
+                continue
             if tipo == "voice_audio":
                 respuesta_voz = await transcribir_para_ws(data)
-                await websocket.send(json.dumps(respuesta_voz, ensure_ascii=False))
+
+                texto = respuesta_voz.get("text", "")
+
+                if texto:
+                    print(f"\n[WHISPER] Persona dijo: {texto}\n")
+
+                    # 1. Devolver transcripción a la tablet
+                    await websocket.send(
+                        json.dumps(respuesta_voz, ensure_ascii=False)
+                    )
+                    # 2. Enviar respuesta para TTS
+                    mensaje = {
+                        "type": "conversation_result",
+                        "id": data.get("id", "ID_DE_LA_SOLICITUD"),
+                        "ok": True,
+                        "texto": "Hola, soy Jaime."
+                    }
+                    print ("Mensaje enviado a la tablet:", mensaje)
+
+                    await websocket.send(
+                        json.dumps(mensaje, ensure_ascii=False)
+                    )
+
+                    print("[TTS] Respuesta enviada a la tablet")
+
+                else:
+                    print("[WHISPER] No se obtuvo una transcripción")
+
                 continue
             if tipo == "mode":
                 try:

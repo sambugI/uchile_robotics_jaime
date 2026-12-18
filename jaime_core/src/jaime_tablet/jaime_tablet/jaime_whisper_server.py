@@ -21,29 +21,54 @@ def transcribir(pcm):
 
 
 async def atender(reader, writer):
+    direccion = writer.get_extra_info("peername")
+    print(f"[Whisper] Conexión TCP recibida desde: {direccion}", flush=True)
+
     try:
         linea = await asyncio.wait_for(reader.readline(), timeout=8)
+        print("[Whisper] Mensaje TCP recibido", flush=True)
+
         if not linea.endswith(b"\n") or len(linea) > MAX_LINE:
             raise ValueError("Solicitud demasiado larga")
+
         solicitud = json.loads(linea)
+
         if solicitud.get("sample_rate") != 16000 or solicitud.get("format") != "pcm_s16le":
             raise ValueError("Formato de audio no compatible")
+
         audio = solicitud.get("audio", "")
+
         if not isinstance(audio, str) or len(audio) > 220_000:
             raise ValueError("Audio demasiado largo")
+
         pcm = base64.b64decode(audio, validate=True)
+
+        print(f"[Whisper] Audio recibido: {len(pcm)} bytes", flush=True)
+
         texto = await asyncio.to_thread(transcribir, pcm)
+
+        print(f"[Whisper] Transcripción: {texto}", flush=True)
+
         respuesta = {"ok": bool(texto), "text": texto}
+
         if not texto:
             respuesta["error"] = "No se detectó voz"
-    except (ValueError, TypeError, UnicodeError, binascii.Error, json.JSONDecodeError,
-            asyncio.TimeoutError) as error:
+
+    except (ValueError, TypeError, UnicodeError, binascii.Error,
+            json.JSONDecodeError, asyncio.TimeoutError) as error:
+
+        print(f"[Whisper] Error: {error}", flush=True)
         respuesta = {"ok": False, "error": str(error)}
-    except Exception:
+
+    except Exception as error:
+        print(f"[Whisper] Error inesperado: {error}", flush=True)
         respuesta = {"ok": False, "error": "Transcripción no disponible"}
+
     try:
         writer.write((json.dumps(respuesta, ensure_ascii=False) + "\n").encode())
         await writer.drain()
+        print("[Whisper] Respuesta enviada al cliente", flush=True)
+
     finally:
         writer.close()
         await writer.wait_closed()
