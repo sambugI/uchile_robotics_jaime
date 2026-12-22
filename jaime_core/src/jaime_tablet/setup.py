@@ -43,6 +43,7 @@ setup(
         # Nodos ROS 2
         'jaime_ros_bateria = jaime_tablet.jaime_ros_bateria:main',
         'jaime_ros_bridge = jaime_tablet.jaime_ros_bridge:main',
+        'jaime_conversacion_prueba = jaime_tablet.nodo_prueba_conversacion:main',
 
         # Whisper
         'jaime_whisper_server = jaime_tablet.jaime_whisper_server:main',
