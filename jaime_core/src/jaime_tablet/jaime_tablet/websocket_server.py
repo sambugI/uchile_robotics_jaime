@@ -1,6 +1,11 @@
 import asyncio
 from jaime_conversa_tablet.baterias_robot import programar_bateria_robot
-from jaime_conversa_tablet import recibir_conversacion
+from jaime_conversa_tablet import (
+    desconectar_websocket,
+    recibir_conversacion,
+    recibir_error_ros,
+    recibir_respuesta_ros,
+)
 import base64
 import binascii
 import json
@@ -28,8 +33,24 @@ def publicar_ros(tipo, datos):
         }, ensure_ascii=False).encode("utf-8")
         if len(paquete) <= 8192:
             _ros_socket.sendto(paquete, _ros_destino)
+            return True
     except (OSError, TypeError, ValueError):
-        pass
+        return False
+    return False
+
+
+class RespuestaROS(asyncio.DatagramProtocol):
+    """Recibe respuestas UDP del puente sin bloquear el bucle asyncio."""
+
+    def datagram_received(self, paquete, direccion):
+        try:
+            evento = json.loads(paquete.decode("utf-8"))
+            if isinstance(evento, dict) and evento.get("type") == "conversation_response":
+                recibir_respuesta_ros(evento.get("data"))
+            elif isinstance(evento, dict) and evento.get("type") == "conversation_error":
+                recibir_error_ros(evento.get("data"))
+        except (UnicodeError, json.JSONDecodeError, TypeError, ValueError):
+            return
 
 
 INTERVALO_REPORTE_ACELEROMETRO = 2.0
@@ -133,7 +154,7 @@ async def recibir_mensajes(websocket):
                 programar_bateria_robot(websocket)
                 continue
             if tipo in ("conversation_probe", "conversation_turn", "conversation_clear"):
-                await recibir_conversacion(websocket, data)
+                await recibir_conversacion(websocket, data, publicar_ros)
                 continue
             if tipo == "voice_audio":
                 respuesta_voz = await transcribir_para_ws(data)
@@ -452,6 +473,7 @@ async def recibir_mensajes(websocket):
         print("Conexión cerrada:", error)
 
     finally:
+        desconectar_websocket(websocket)
         if tableta_activa is websocket:
             tableta_activa = None
             jaime_panel.conectada(False)
@@ -581,28 +603,35 @@ async def manejar_control(reader, writer):
 async def main():
     publicar_ros("mode", estado_modo["value"])
     publicar_ros("connection", False)
-    async with serve(
-        recibir_mensajes,
-        "0.0.0.0",
-        8765,
-        max_size=10_000_000,
-    ):
-        control = await asyncio.start_server(
-            manejar_control,
-            "127.0.0.1",
-            8766,
-        )
+    loop = asyncio.get_running_loop()
+    transporte_ros, _ = await loop.create_datagram_endpoint(
+        RespuestaROS, local_addr=("127.0.0.1", 18768))
+    try:
+        async with serve(
+            recibir_mensajes,
+            "0.0.0.0",
+            8765,
+            max_size=10_000_000,
+        ):
+            control = await asyncio.start_server(
+                manejar_control,
+                "127.0.0.1",
+                8766,
+            )
 
-        print("Servidor WebSocket iniciado")
-        print("Esperando conexión en puerto 8765...")
-        print("Control local disponible en 127.0.0.1:8766")
+            print("Servidor WebSocket iniciado")
+            print("Esperando conexión en puerto 8765...")
+            print("Control local disponible en 127.0.0.1:8766")
+            print("Respuestas ROS UDP disponibles en 127.0.0.1:18768")
 
-        async with control:
-            runner = await jaime_panel.iniciar()
-            try:
-                await asyncio.get_running_loop().create_future()
-            finally:
-                await runner.cleanup()
+            async with control:
+                runner = await jaime_panel.iniciar()
+                try:
+                    await loop.create_future()
+                finally:
+                    await runner.cleanup()
+    finally:
+        transporte_ros.close()
 
 
 if __name__ == "__main__":
