@@ -121,8 +121,8 @@ def recibir_error_ros(datos):
         pendiente["future"].set_exception(OSError(error))
 
 
-async def completar(ws, data, publicar_ros):
-    """Publica una petición y espera su respuesta sin bloquear el WebSocket."""
+async def completar(ws, data, publicar_conversacion):
+    """Publica por TCP y espera la respuesta sin bloquear el WebSocket."""
     identificador = data["id"]
     base = {"type": "conversation_result", "id": identificador}
     pendiente = None
@@ -150,10 +150,10 @@ async def completar(ws, data, publicar_ros):
         }
         solicitudes_pendientes[identificador] = pendiente
 
-        if not publicar_ros("conversation_turn", {
+        if not await publicar_conversacion({
             "texto": solicitud["texto"], "conversation_id": conversation_id,
         }):
-            raise OSError("No se pudo publicar la solicitud en el puente ROS 2.")
+            raise OSError("No se pudo publicar la solicitud TCP en el puente ROS 2.")
         publicada = True
 
         texto = await asyncio.wait_for(futuro, timeout=TIMEOUT_CONVERSACION)
@@ -180,8 +180,8 @@ async def completar(ws, data, publicar_ros):
                 solicitudes_pendientes.pop(identificador, None)
 
 
-async def recibir_conversacion(ws, data, publicar_ros=None):
-    """Conserva el protocolo Android y delega turnos al puente UDP existente."""
+async def recibir_conversacion(ws, data, publicar_conversacion=None):
+    """Conserva el protocolo Android y delega los turnos por TCP al puente ROS."""
     global activo, _activo_websocket
     tipo = data.get("type")
     if tipo == "conversation_probe":
@@ -201,19 +201,23 @@ async def recibir_conversacion(ws, data, publicar_ros=None):
         return
 
     if tipo == "conversation_clear":
-        await completar(ws, data, publicar_ros or (lambda *_: False))
+        await completar(ws, data, publicar_conversacion or _publicador_tcp_no_disponible)
         return
     if activo is not None and not activo.done():
         await enviar(ws, {"type": "conversation_result", "id": identificador,
                           "ok": False,
                           "error": "Jaime está respondiendo otro turno. Prueba de nuevo en un momento."})
         return
-    if publicar_ros is None:
+    if publicar_conversacion is None:
         await enviar(ws, {"type": "conversation_result", "id": identificador,
                           "ok": False, "error": "El puente ROS 2 no está disponible."})
         return
     _activo_websocket = ws
-    activo = asyncio.create_task(completar(ws, data, publicar_ros))
+    activo = asyncio.create_task(completar(ws, data, publicar_conversacion))
+
+
+async def _publicador_tcp_no_disponible(_datos):
+    return False
 
 
 def desconectar_websocket(ws):

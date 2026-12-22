@@ -19,7 +19,7 @@ except ImportError:
 
 HOST = "127.0.0.1"
 PORT = 18767
-WS_RESPONSE_PORT = 18768
+CONVERSATION_TCP_PORT = 18769
 CONTROL_PORT = 8766
 MODOS = {"STANDBY", "DEMO", "TELEOP"}
 
@@ -70,7 +70,6 @@ class JaimeROSBridge(Node):
 
         self.conversacion = None
         self.conversation_id = None
-        self.respuesta_conversacion = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.suscripcion_respuesta = None
         if TextRequest is not None and LLMResponse is not None and Int32 is not None:
             self.conversacion = self.create_publisher(TextRequest, "BERT_prompt", 10)
@@ -79,8 +78,7 @@ class JaimeROSBridge(Node):
                 LLMResponse, "BERT_response", self.recibir_respuesta_conversacion, 10)
             self.get_logger().info(
                 "Conversación ROS activa con voisis_interfaces: "
-                "/BERT_prompt -> /BERT_response; "
-                f"retorno UDP a {HOST}:{WS_RESPONSE_PORT}")
+                "/BERT_prompt -> /BERT_response; transporte TCP dedicado")
         else:
             self.conversacion = self.create_publisher(String, "BERT_prompt", 10)
             self.conversation_id = self.create_publisher(Int32, "CurrentConversation", 10)
@@ -94,10 +92,17 @@ class JaimeROSBridge(Node):
         self.solicitudes = queue.Queue(maxsize=8)
         self.respuestas = queue.Queue()
         self.fin = threading.Event()
+        self.eventos_conversacion_tcp = queue.Queue(maxsize=32)
+        self.respuestas_conversacion_tcp = queue.Queue(maxsize=32)
+        self.tcp_socket = None
+        self.tcp_socket_lock = threading.Lock()
         self.suscripcion_modo = self.create_subscription(
             String, "/jaime/solicitar_modo", self.solicitar_modo, 10)
         self.trabajador = threading.Thread(target=self.atender_solicitudes, daemon=True)
         self.trabajador.start()
+        self.trabajador_conversacion = threading.Thread(
+            target=self.atender_conversacion_tcp, daemon=True)
+        self.trabajador_conversacion.start()
 
         self.create_timer(0.05, self.procesar)
         self.get_logger().info(f"Puente ROS 2 escuchando en {HOST}:{PORT}; modos por {HOST}:{CONTROL_PORT}")
@@ -157,6 +162,13 @@ class JaimeROSBridge(Node):
                 self.publicar_resultado_modo(self.respuestas.get_nowait())
             except queue.Empty:
                 break
+        for _ in range(20):
+            try:
+                datos = self.eventos_conversacion_tcp.get_nowait()
+            except queue.Empty:
+                break
+            self.publicar_solicitud_conversacion(datos)
+            self.eventos_conversacion_tcp.task_done()
 
     def publicar(self, evento):
         tipo = evento.get("type")
@@ -197,50 +209,50 @@ class JaimeROSBridge(Node):
             self.resultado.publish(String(data=json.dumps(datos, ensure_ascii=False)))
         elif tipo == "connection" and isinstance(datos, bool):
             self.conexion.publish(Bool(data=datos))
-        elif tipo == "conversation_turn" and isinstance(datos, dict):
-            if self.conversacion is None:
-                self.error_conversacion(
-                    datos.get("conversation_id"),
-                    "La interfaz voisis_interfaces no está instalada en el puente ROS 2.")
-                return
-            texto = datos.get("texto")
-            conversation_id = datos.get("conversation_id")
-            if (not isinstance(texto, str) or not texto.strip()
-                    or isinstance(conversation_id, bool)
-                    or not isinstance(conversation_id, int)
-                    or not 0 <= conversation_id <= 2_147_483_647):
-                self.error_conversacion(conversation_id, "Solicitud de conversación inválida.")
-                return
-            actual = Int32()
-            actual.data = conversation_id
-            self.conversation_id.publish(actual)
-            if TextRequest is not None and LLMResponse is not None:
-                solicitud = TextRequest()
-                solicitud.conversation_id = conversation_id
-                solicitud.text = texto
-            else:
-                solicitud = String(data=json.dumps({
-                    "conversation_id": conversation_id,
-                    "text": texto,
-                }, ensure_ascii=False))
-            self.conversacion.publish(solicitud)
 
-    def error_conversacion(self, conversation_id, error):
+    def publicar_solicitud_conversacion(self, datos):
+        if not isinstance(datos, dict) or self.conversacion is None:
+            return
+        texto = datos.get("texto")
+        conversation_id = datos.get("conversation_id")
+        if (not isinstance(texto, str) or not texto.strip()
+                or isinstance(conversation_id, bool)
+                or not isinstance(conversation_id, int)
+                or not 0 <= conversation_id <= 2_147_483_647):
+            self.encolar_error_conversacion(conversation_id, "Solicitud de conversación inválida.")
+            return
+        actual = Int32()
+        actual.data = conversation_id
+        self.conversation_id.publish(actual)
+        if TextRequest is not None and LLMResponse is not None:
+            solicitud = TextRequest()
+            solicitud.conversation_id = conversation_id
+            solicitud.text = texto
+        else:
+            solicitud = String(data=json.dumps({
+                "conversation_id": conversation_id,
+                "text": texto,
+            }, ensure_ascii=False))
+        self.conversacion.publish(solicitud)
+
+    def encolar_error_conversacion(self, conversation_id, error):
         if (isinstance(conversation_id, bool) or not isinstance(conversation_id, int)
                 or not 0 <= conversation_id <= 2_147_483_647):
             return
-        paquete = json.dumps({
+        self.encolar_respuesta_tcp({
             "type": "conversation_error",
             "data": {"conversation_id": conversation_id, "error": error},
-        }, ensure_ascii=False).encode("utf-8")
-        try:
-            self.respuesta_conversacion.sendto(paquete, (HOST, WS_RESPONSE_PORT))
-        except OSError as exc:
-            self.get_logger().warning(f"No se pudo reenviar error conversacional: {exc}")
+        })
 
     def recibir_respuesta_conversacion(self, mensaje):
-        """Reenvía el texto ROS al proceso WebSocket por el puerto UDP de retorno."""
-        self.reenviar_respuesta_conversacion(mensaje.conversation_id, mensaje.response)
+        """Encola el texto ROS para enviarlo por el canal TCP persistente."""
+        self.encolar_respuesta_tcp({
+            "type": "conversation_response",
+            "data": {
+                "conversation_id": int(mensaje.conversation_id),
+                "texto": str(mensaje.response),
+            },
+        })
 
     def recibir_respuesta_conversacion_string(self, mensaje):
         try:
@@ -250,28 +262,89 @@ class JaimeROSBridge(Node):
         except (KeyError, TypeError, ValueError, json.JSONDecodeError):
             self.get_logger().warning("Respuesta String inválida en /BERT_response.")
             return
-        self.reenviar_respuesta_conversacion(conversation_id, respuesta)
-
-    def reenviar_respuesta_conversacion(self, conversation_id, respuesta):
-        paquete = json.dumps({
+        if (isinstance(conversation_id, bool) or not isinstance(conversation_id, int)
+                or not isinstance(respuesta, str)):
+            self.get_logger().warning("Respuesta String inválida en /BERT_response.")
+            return
+        self.encolar_respuesta_tcp({
             "type": "conversation_response",
-            "data": {
-                "conversation_id": int(conversation_id),
-                "texto": str(respuesta),
-            },
-        }, ensure_ascii=False).encode("utf-8")
+            "data": {"conversation_id": int(conversation_id), "texto": str(respuesta)},
+        })
+
+    def encolar_respuesta_tcp(self, evento):
         try:
-            if len(paquete) <= 8192:
-                self.respuesta_conversacion.sendto(paquete, (HOST, WS_RESPONSE_PORT))
-        except OSError as error:
-            self.get_logger().warning(f"No se pudo reenviar respuesta conversacional: {error}")
+            self.respuestas_conversacion_tcp.put_nowait(evento)
+        except queue.Full:
+            self.get_logger().warning("Cola TCP de respuestas conversacionales llena.")
+
+    def atender_conversacion_tcp(self):
+        """Conecta con WebSocket y transporta JSON delimitado por líneas."""
+        while not self.fin.is_set():
+            conexion = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            conexion.settimeout(1.0)
+            try:
+                conexion.connect((HOST, CONVERSATION_TCP_PORT))
+                conexion.settimeout(0.2)
+                with self.tcp_socket_lock:
+                    self.tcp_socket = conexion
+                self.get_logger().info(
+                    f"Canal TCP de conversación conectado a {HOST}:{CONVERSATION_TCP_PORT}.")
+                buffer = b""
+                while not self.fin.is_set():
+                    for _ in range(20):
+                        try:
+                            evento = self.respuestas_conversacion_tcp.get_nowait()
+                        except queue.Empty:
+                            break
+                        linea = json.dumps(evento, ensure_ascii=False).encode("utf-8") + b"\n"
+                        conexion.sendall(linea)
+                        self.respuestas_conversacion_tcp.task_done()
+                    try:
+                        bloque = conexion.recv(8192)
+                    except socket.timeout:
+                        continue
+                    if not bloque:
+                        break
+                    buffer += bloque
+                    if len(buffer) > 16384 and b"\n" not in buffer:
+                        raise ValueError("Mensaje TCP de conversación demasiado largo.")
+                    while b"\n" in buffer:
+                        linea, buffer = buffer.split(b"\n", 1)
+                        if not linea or len(linea) > 8192:
+                            continue
+                        try:
+                            evento = json.loads(linea.decode("utf-8"))
+                            if (isinstance(evento, dict)
+                                    and evento.get("type") == "conversation_turn"
+                                    and isinstance(evento.get("data"), dict)):
+                                self.eventos_conversacion_tcp.put_nowait(evento["data"])
+                        except (UnicodeError, json.JSONDecodeError, queue.Full):
+                            continue
+            except (OSError, ValueError) as error:
+                if not self.fin.is_set():
+                    self.get_logger().debug(f"Canal TCP de conversación desconectado: {error}")
+            finally:
+                with self.tcp_socket_lock:
+                    if self.tcp_socket is conexion:
+                        self.tcp_socket = None
+                try:
+                    conexion.close()
+                except OSError:
+                    pass
+            self.fin.wait(1.0)
 
     def destroy_node(self):
         self.fin.set()
         self.trabajador.join(timeout=0.5)
+        self.trabajador_conversacion.join(timeout=1.5)
         self.sock.close()
-        if self.respuesta_conversacion is not None:
-            self.respuesta_conversacion.close()
+        with self.tcp_socket_lock:
+            if self.tcp_socket is not None:
+                try:
+                    self.tcp_socket.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                self.tcp_socket.close()
         return super().destroy_node()
 
 

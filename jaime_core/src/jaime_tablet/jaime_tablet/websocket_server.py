@@ -24,6 +24,9 @@ from jaime_whisper_client import transcribir_para_ws
 # Eventos locales para el proceso ROS 2. Una falla del puente nunca detiene WebSocket.
 _ros_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 _ros_destino = ("127.0.0.1", 18767)
+_conversation_bridge = None
+_conversation_bridge_lock = None
+CONVERSATION_TCP_PORT = 18769
 
 
 def publicar_ros(tipo, datos):
@@ -39,18 +42,64 @@ def publicar_ros(tipo, datos):
     return False
 
 
-class RespuestaROS(asyncio.DatagramProtocol):
-    """Recibe respuestas UDP del puente sin bloquear el bucle asyncio."""
-
-    def datagram_received(self, paquete, direccion):
+async def publicar_conversacion_tcp(datos):
+    """Envía una solicitud JSON por línea al puente ROS conectado por TCP."""
+    if _conversation_bridge_lock is None:
+        return False
+    async with _conversation_bridge_lock:
+        writer = _conversation_bridge
+        if writer is None or writer.is_closing():
+            return False
         try:
-            evento = json.loads(paquete.decode("utf-8"))
-            if isinstance(evento, dict) and evento.get("type") == "conversation_response":
+            paquete = json.dumps({
+                "type": "conversation_turn", "data": datos,
+            }, ensure_ascii=False).encode("utf-8") + b"\n"
+            if len(paquete) > 8192:
+                return False
+            writer.write(paquete)
+            await asyncio.wait_for(writer.drain(), timeout=1.0)
+            return True
+        except (OSError, asyncio.TimeoutError, ConnectionError):
+            return False
+
+
+async def manejar_puente_tcp(reader, writer):
+    """Lee las respuestas del puente en el canal TCP de conversación."""
+    global _conversation_bridge
+    if _conversation_bridge is not None and not _conversation_bridge.is_closing():
+        writer.close()
+        await writer.wait_closed()
+        return
+    _conversation_bridge = writer
+    print("Puente ROS conectado por TCP para conversación", flush=True)
+    try:
+        while True:
+            linea = await reader.readline()
+            if not linea:
+                break
+            if len(linea) > 8192:
+                break
+            try:
+                evento = json.loads(linea.decode("utf-8"))
+            except (UnicodeError, json.JSONDecodeError):
+                continue
+            if not isinstance(evento, dict):
+                continue
+            if evento.get("type") == "conversation_response":
                 recibir_respuesta_ros(evento.get("data"))
-            elif isinstance(evento, dict) and evento.get("type") == "conversation_error":
+            elif evento.get("type") == "conversation_error":
                 recibir_error_ros(evento.get("data"))
-        except (UnicodeError, json.JSONDecodeError, TypeError, ValueError):
-            return
+    except (ConnectionError, OSError, asyncio.IncompleteReadError,
+            asyncio.LimitOverrunError, ValueError) as error:
+        print(f"Canal TCP del puente ROS cerrado: {error}", flush=True)
+    finally:
+        if _conversation_bridge is writer:
+            _conversation_bridge = None
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except OSError:
+            pass
 
 
 INTERVALO_REPORTE_ACELEROMETRO = 2.0
@@ -154,7 +203,7 @@ async def recibir_mensajes(websocket):
                 programar_bateria_robot(websocket)
                 continue
             if tipo in ("conversation_probe", "conversation_turn", "conversation_clear"):
-                await recibir_conversacion(websocket, data, publicar_ros)
+                await recibir_conversacion(websocket, data, publicar_conversacion_tcp)
                 continue
             if tipo == "voice_audio":
                 respuesta_voz = await transcribir_para_ws(data)
@@ -601,11 +650,14 @@ async def manejar_control(reader, writer):
 
 
 async def main():
+    global _conversation_bridge_lock
+    loop = asyncio.get_running_loop()
+    _conversation_bridge_lock = asyncio.Lock()
     publicar_ros("mode", estado_modo["value"])
     publicar_ros("connection", False)
-    loop = asyncio.get_running_loop()
-    transporte_ros, _ = await loop.create_datagram_endpoint(
-        RespuestaROS, local_addr=("127.0.0.1", 18768))
+    conversation_server = await asyncio.start_server(
+        manejar_puente_tcp, "127.0.0.1", CONVERSATION_TCP_PORT,
+        limit=16384)
     try:
         async with serve(
             recibir_mensajes,
@@ -622,16 +674,17 @@ async def main():
             print("Servidor WebSocket iniciado")
             print("Esperando conexión en puerto 8765...")
             print("Control local disponible en 127.0.0.1:8766")
-            print("Respuestas ROS UDP disponibles en 127.0.0.1:18768")
+            print(f"Canal TCP de conversación disponible en 127.0.0.1:{CONVERSATION_TCP_PORT}")
 
-            async with control:
+            async with control, conversation_server:
                 runner = await jaime_panel.iniciar()
                 try:
                     await loop.create_future()
                 finally:
                     await runner.cleanup()
     finally:
-        transporte_ros.close()
+        conversation_server.close()
+        await conversation_server.wait_closed()
 
 
 if __name__ == "__main__":
