@@ -9,6 +9,8 @@ echo "======================================"
 adb kill-server || true
 adb start-server
 adb devices
+adb reverse tcp:8765 tcp:8765
+adb reverse tcp:8080 tcp:8080
 
 echo "======================================"
 echo "Iniciando contenedores Docker"
