@@ -5,6 +5,7 @@ import math
 import queue
 import socket
 import threading
+import time
 
 import rclpy
 from geometry_msgs.msg import Vector3
@@ -70,6 +71,10 @@ class JaimeROSBridge(Node):
 
         self.conversacion = None
         self.conversation_id = None
+        self.stop_bp = self.create_publisher(String, "Stop_BP", 10)
+        self._conversation_counter = int(time.time())
+        self._conversation_lock = threading.Lock()
+        self._ros_to_source_conversation = {}
         self.suscripcion_respuesta = None
         if TextRequest is not None and LLMResponse is not None and Int32 is not None:
             self.conversacion = self.create_publisher(TextRequest, "BERT_prompt", 10)
@@ -80,13 +85,15 @@ class JaimeROSBridge(Node):
                 "Conversación ROS activa con voisis_interfaces: "
                 "/BERT_prompt -> /BERT_response; transporte TCP dedicado")
         else:
-            self.conversacion = self.create_publisher(String, "BERT_prompt", 10)
+            self.conversacion = self.create_publisher(String, "BERT_prompt_raw", 10)
             self.conversation_id = self.create_publisher(Int32, "CurrentConversation", 10)
             self.suscripcion_respuesta = self.create_subscription(
-                String, "BERT_response", self.recibir_respuesta_conversacion_string, 10)
+                String, "BERT_response_raw", self.recibir_respuesta_conversacion_string, 10)
             self.get_logger().warning(
                 "voisis_interfaces no disponible: usando std_msgs/String con JSON en "
-                "/BERT_prompt y /BERT_response.")
+                "/BERT_prompt_raw y /BERT_response_raw.")
+
+        self.publicar_stop_bp("Go")
 
         self.resultado_modo = self.create_publisher(String, "/jaime/resultado_solicitud_modo", 10)
         self.solicitudes = queue.Queue(maxsize=8)
@@ -221,6 +228,16 @@ class JaimeROSBridge(Node):
                 or not 0 <= conversation_id <= 2_147_483_647):
             self.encolar_error_conversacion(conversation_id, "Solicitud de conversación inválida.")
             return
+        with self._conversation_lock:
+            if self._conversation_counter >= 2_147_483_647:
+                self.encolar_error_conversacion(conversation_id, "Se agotaron los identificadores de conversación.")
+                return
+            self._conversation_counter += 1
+            source_conversation_id = conversation_id
+            conversation_id = self._conversation_counter
+            self._ros_to_source_conversation[conversation_id] = source_conversation_id
+
+        self.publicar_stop_bp("Go")
         actual = Int32()
         actual.data = conversation_id
         self.conversation_id.publish(actual)
@@ -246,10 +263,12 @@ class JaimeROSBridge(Node):
 
     def recibir_respuesta_conversacion(self, mensaje):
         """Encola el texto ROS para enviarlo por el canal TCP persistente."""
+        self.publicar_stop_bp("Stop")
+        conversation_id = self._id_conversacion_origen(int(mensaje.conversation_id))
         self.encolar_respuesta_tcp({
             "type": "conversation_response",
             "data": {
-                "conversation_id": int(mensaje.conversation_id),
+                "conversation_id": conversation_id,
                 "texto": str(mensaje.response),
             },
         })
@@ -266,10 +285,20 @@ class JaimeROSBridge(Node):
                 or not isinstance(respuesta, str)):
             self.get_logger().warning("Respuesta String inválida en /BERT_response.")
             return
+        self.publicar_stop_bp("Stop")
+        source_conversation_id = self._id_conversacion_origen(conversation_id)
         self.encolar_respuesta_tcp({
             "type": "conversation_response",
-            "data": {"conversation_id": int(conversation_id), "texto": str(respuesta)},
+            "data": {"conversation_id": source_conversation_id, "texto": str(respuesta)},
         })
+
+    def _id_conversacion_origen(self, conversation_id):
+        with self._conversation_lock:
+            return self._ros_to_source_conversation.get(conversation_id, conversation_id)
+
+    def publicar_stop_bp(self, estado):
+        """Controla si BERT acepta el siguiente prompt de conversación."""
+        self.stop_bp.publish(String(data=estado))
 
     def encolar_respuesta_tcp(self, evento):
         try:

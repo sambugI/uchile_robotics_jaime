@@ -208,11 +208,11 @@ async def recibir_mensajes(websocket):
             if tipo == "voice_audio":
                 respuesta_voz = await transcribir_para_ws(data)
                 print ("[Whisper] Respuesta de voz:", respuesta_voz, flush=True)
-                if respuesta_voz.get("ok") is True and texto_voz.strip():
-                    await websocket.send(json.dumps({
-                        "type": "audio_directo",
-                        "texto": "Esto es una prueba de audio directo",
-                    }, ensure_ascii=False))
+                #if respuesta_voz.get("ok") is True and texto_voz.strip():
+                """await websocket.send(json.dumps({
+                    "type": "audio_directo",
+                    "texto": "Esto es una prueba de audio directo",
+                }, ensure_ascii=False))"""
                 await websocket.send(json.dumps(respuesta_voz, ensure_ascii=False))
                 continue
             if tipo == "mode":

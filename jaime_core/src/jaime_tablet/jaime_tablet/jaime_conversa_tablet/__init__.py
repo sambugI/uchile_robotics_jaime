@@ -179,7 +179,6 @@ async def completar(ws, data, publicar_conversacion):
             if solicitudes_pendientes.get(identificador) is pendiente:
                 solicitudes_pendientes.pop(identificador, None)
 
-
 async def recibir_conversacion(ws, data, publicar_conversacion=None):
     """Conserva el protocolo Android y delega los turnos por TCP al puente ROS."""
     global activo, _activo_websocket
@@ -199,7 +198,7 @@ async def recibir_conversacion(ws, data, publicar_conversacion=None):
         await enviar(ws, {"type": "conversation_result", "id": identificador,
                           "ok": False, "error": str(exc)})
         return
-
+    print ("Se recibió conversation de tipo:", tipo, "con id:", identificador, "y datos:", data.get ("texto"), flush=True)
     if tipo == "conversation_clear":
         await completar(ws, data, publicar_conversacion or _publicador_tcp_no_disponible)
         return

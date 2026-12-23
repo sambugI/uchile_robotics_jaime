@@ -50,6 +50,13 @@ def generate_launch_description():
         output='screen'
     )
 
+    whisper_server_node = Node(
+        package='jaime_tablet',
+        executable='jaime_whisper_server',
+        name='jaime_whisper_server',
+        output='screen'
+    )
+
     control_node = Node(
         package='jaime_tablet',
         executable='jaime_control',

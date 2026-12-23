@@ -7,7 +7,7 @@ import json
 import numpy as np
 from faster_whisper import WhisperModel
 
-MODEL = WhisperModel("base", device="cpu", compute_type="int8")
+MODEL = WhisperModel("small", device="cpu", compute_type="int8")
 MAX_LINE = 350_000
 
 
@@ -15,9 +15,9 @@ def transcribir(pcm):
     if len(pcm) < 16_000 or len(pcm) > 160_000 or len(pcm) % 2:
         raise ValueError("Duración de audio inválida")
     audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
-    segments, _ = MODEL.transcribe(audio, language="es", beam_size=3,
+    segments, _ = MODEL.transcribe(audio, language="es", temperature=0.0, beam_size=5,
                                     vad_filter=True, condition_on_previous_text=False)
-    return " ".join(s.text.strip() for s in segments).strip()[:300]
+    return " ".join(s.text.strip() for s in segments).strip()[:500]
 
 
 async def atender(reader, writer):
@@ -74,12 +74,16 @@ async def atender(reader, writer):
         await writer.wait_closed()
 
 
-async def main():
+async def _main():
     servidor = await asyncio.start_server(atender, "127.0.0.1", 18768, limit=MAX_LINE + 1)
     print("Whisper Jaime listo en 127.0.0.1:18768", flush=True)
     async with servidor:
         await servidor.serve_forever()
 
 
+def main():
+    asyncio.run(_main())
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
