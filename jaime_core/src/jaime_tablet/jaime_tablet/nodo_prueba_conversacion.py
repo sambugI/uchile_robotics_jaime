@@ -12,7 +12,7 @@ except ImportError:
     LLMResponse = TextRequest = None
 
 
-MENSAJE_PRUEBA = "mensaje de prueba existosa, devolviendo auidio"
+MENSAJE_PRUEBA = "mensaje de prueba existosa, devolviendo audio"
 
 
 class NodoPruebaConversacion(Node):
